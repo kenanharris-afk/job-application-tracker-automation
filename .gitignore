@@ -1,0 +1,20 @@
+# Secrets and live credentials -- never commit these
+credentials.json
+token.json
+
+# Runtime state -- personal to whoever's running it
+sync.lock
+processed_message_ids.json
+sync_log.txt
+
+# Personal data
+*.csv
+
+# Python
+__pycache__/
+*.pyc
+.env
+
+# Editor/OS cruft
+.vscode/
+.DS_Store
