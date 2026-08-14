@@ -23,7 +23,7 @@ Designed to run unattended on a schedule (cron, Task Scheduler, etc.) after one 
 
 ### `summarize_applications.py`
 
-Reads a CSV export of the tracker and asks Claude for a short status summary, explicitly flagging any application that hasn't had a follow-up in more than 7 days.
+Reads the live tracker Sheet directly (same Google auth as `gmail_status_sync.py` — the two files must stay in the same folder, since this one imports its auth helpers from the other) and asks Claude for a short status summary, explicitly flagging any application that hasn't had a follow-up in more than 7 days.
 
 ## Setup
 
@@ -56,10 +56,10 @@ Copy `.env.example` to `.env` (or set these as real environment variables) and f
 
 ```bash
 python gmail_status_sync.py
-python summarize_applications.py path/to/export.csv
+python summarize_applications.py
 ```
 
-First run of `gmail_status_sync.py` opens a browser for one-time Google sign-in; after that it runs unattended, which is what makes it safe to put on a schedule.
+First run of `gmail_status_sync.py` opens a browser for one-time Google sign-in; after that it runs unattended, which is what makes it safe to put on a schedule. `summarize_applications.py` reuses that same authorization, so run `gmail_status_sync.py` at least once first.
 
 ## Sheet layout expected
 

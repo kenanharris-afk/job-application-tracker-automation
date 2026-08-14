@@ -1,24 +1,28 @@
 """
-Reads a job application tracker CSV (exported from Google Sheets) and uses
-Claude to generate a plain-English summary, including a flag for any
-application that hasn't been followed up on in over a week.
+Reads the live job_application_tracker Google Sheet and uses Claude to
+generate a plain-English summary, including a flag for any application
+that hasn't been followed up on in over a week.
 
 Usage:
     python summarize_applications.py
-    python summarize_applications.py "/path/to/your/export.csv"
 
-Requires the ANTHROPIC_API_KEY environment variable to be set.
+Requires the ANTHROPIC_API_KEY environment variable to be set, plus the same
+Google OAuth credentials (credentials.json / token.json) and environment
+variables used by gmail_status_sync.py -- both scripts read the same live
+sheet, and this one imports its Google auth helpers directly, so the two
+files must stay together in the same folder.
 See README.md for how to get a key and set it up.
 """
 
-import csv
 import os
 import sys
 from datetime import datetime
 
 import anthropic
+from googleapiclient.discovery import build
 
-DEFAULT_CSV_PATH = "job_applications.csv"
+from gmail_status_sync import get_google_credentials, get_sheet_title, SPREADSHEET_ID, SHEET_GID
+
 FOLLOWUP_THRESHOLD_DAYS = 7
 
 # Statuses that mean the application is no longer "in flight" -- we don't
@@ -39,10 +43,22 @@ def parse_date(value: str):
     return None
 
 
-def load_applications(csv_path: str) -> list[dict]:
-    with open(csv_path, newline="", encoding="utf-8-sig") as f:
-        reader = csv.DictReader(f)
-        return [row for row in reader]
+def load_applications_from_sheet(sheets, spreadsheet_id: str, sheet_title: str) -> list[dict]:
+    """Reads the whole tracker tab and returns one dict per row, keyed by header name."""
+    result = sheets.spreadsheets().values().get(
+        spreadsheetId=spreadsheet_id,
+        range=f"'{sheet_title}'!A:I",
+    ).execute()
+    values = result.get("values", [])
+    if not values:
+        return []
+
+    headers = values[0]
+    applications = []
+    for row in values[1:]:
+        padded = row + [""] * (len(headers) - len(row))  # trailing blank cells are omitted by the API
+        applications.append(dict(zip(headers, padded)))
+    return applications
 
 
 def compute_followup_flags(applications: list[dict], today: datetime) -> list[dict]:
@@ -71,7 +87,7 @@ def compute_followup_flags(applications: list[dict], today: datetime) -> list[di
 
 
 def build_prompt(applications: list[dict], today: datetime) -> str:
-    lines = [f"Today's date: {today.strftime('%Y-%m-%d')}", "", "Application data (CSV rows as records):"]
+    lines = [f"Today's date: {today.strftime('%Y-%m-%d')}", "", "Application data (tracker rows as records):"]
     for app in applications:
         lines.append(
             "- Company: {company} | Role: {role} | Status: {status} | "
@@ -108,20 +124,16 @@ def build_prompt(applications: list[dict], today: datetime) -> str:
 
 
 def main():
-    csv_path = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_CSV_PATH
-
-    if not os.path.exists(csv_path):
-        print(f"Couldn't find the CSV file at: {csv_path}")
-        print("Pass the correct path as an argument, e.g.:")
-        print('  python summarize_applications.py "/path/to/your/export.csv"')
-        sys.exit(1)
-
     if not os.environ.get("ANTHROPIC_API_KEY"):
         print("ANTHROPIC_API_KEY is not set. See README.md for how to get a key and set it up.")
         sys.exit(1)
 
+    creds = get_google_credentials()
+    sheets = build("sheets", "v4", credentials=creds)
+    sheet_title = get_sheet_title(sheets, SPREADSHEET_ID, SHEET_GID)
+
     today = datetime.now()
-    applications = load_applications(csv_path)
+    applications = load_applications_from_sheet(sheets, SPREADSHEET_ID, sheet_title)
     applications = compute_followup_flags(applications, today)
 
     prompt = build_prompt(applications, today)
@@ -129,7 +141,7 @@ def main():
     client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY from the environment
     response = client.messages.create(
         model="claude-opus-5",
-        max_tokens=1024,
+        max_tokens=2048,
         messages=[{"role": "user", "content": prompt}],
     )
 
